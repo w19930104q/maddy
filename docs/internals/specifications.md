@@ -13,6 +13,7 @@ maddy along with any known deviations.
 - [RFC 2048] - Multipurpose Internet Mail Extensions (MIME) (part 4)
 - [RFC 2049] - Multipurpose Internet Mail Extensions (MIME) (part 5)
 - [RFC 6532] - Internationalized Email Headers
+- [RFC 3834] - Recommendations for Automatic Responses to Electronic Mail
 
 - [RFC 2183] - Communicating Presentation Information in Internet Messages: The
   Content-Disposition Header Field
@@ -127,6 +128,7 @@ details.
 [GH 188]: https://github.com/foxcpp/maddy/issues/188
 
 [RFC 2822]: https://tools.ietf.org/html/rfc2822
+[RFC 3834]: https://www.rfc-editor.org/rfc/rfc3834
 [RFC 2045]: https://tools.ietf.org/html/rfc2045
 [RFC 2046]: https://tools.ietf.org/html/rfc2046
 [RFC 2047]: https://tools.ietf.org/html/rfc2047

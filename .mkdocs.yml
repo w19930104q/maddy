@@ -41,6 +41,7 @@ nav:
           - reference/targets/queue.md
           - reference/targets/remote.md
           - reference/targets/smtp.md
+          - reference/targets/vacation.md
       - SMTP checks:
           - reference/checks/actions.md
           - reference/checks/dkim.md

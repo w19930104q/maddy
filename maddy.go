@@ -78,6 +78,7 @@ import (
 	_ "github.com/foxcpp/maddy/internal/target/queue"
 	_ "github.com/foxcpp/maddy/internal/target/remote"
 	_ "github.com/foxcpp/maddy/internal/target/smtp"
+	_ "github.com/foxcpp/maddy/internal/target/vacation"
 	_ "github.com/foxcpp/maddy/internal/tls"
 	_ "github.com/foxcpp/maddy/internal/tls/acme"
 )
