@@ -44,6 +44,11 @@ Then, for each recipient:
 Each recipient is handled only by a single `destination` block, in case of
 overlapping `destination` - the first one takes priority.
 
+A pipeline can attach a [`delivery_log`](delivery-log.md) module with the
+top-level `delivery_log &instance` directive. It records privacy-safe outcome
+categories for successful deliveries, temporary/permanent failures and rejects
+and supports indexed retrieval by envelope addresses and time range.
+
 ```
 destination example.org {
     deliver_to targetA

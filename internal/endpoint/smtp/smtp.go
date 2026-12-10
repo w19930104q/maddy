@@ -306,6 +306,7 @@ func (endp *Endpoint) setConfig(cfg *config.Map) error {
 	endp.pipeline.Resolver = endp.resolver
 	endp.pipeline.Log = endp.log.Sublogger("pipeline")
 	endp.pipeline.FirstPipeline = true
+	endp.pipeline.AuditScope = endp.name
 
 	if endp.submission {
 		endp.authAlwaysRequired = true

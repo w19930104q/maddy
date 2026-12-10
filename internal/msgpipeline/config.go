@@ -29,6 +29,7 @@ import (
 	"github.com/foxcpp/maddy/framework/dns"
 	"github.com/foxcpp/maddy/framework/exterrors"
 	"github.com/foxcpp/maddy/framework/module"
+	"github.com/foxcpp/maddy/internal/deliverylog"
 	"github.com/foxcpp/maddy/internal/modify"
 )
 
@@ -45,6 +46,7 @@ type msgpipelineCfg struct {
 	defaultSource     sourceBlock
 	doDMARC           bool
 	rejectInvalidFrom bool
+	deliveryLog       deliverylog.Sink
 }
 
 func parseMsgPipelineRootCfg(globals map[string]interface{}, nodes []config.Node) (msgpipelineCfg, error) {
@@ -145,6 +147,21 @@ func parseMsgPipelineRootCfg(globals map[string]interface{}, nodes []config.Node
 			default:
 				return msgpipelineCfg{}, config.NodeErr(node, "invalid argument for dmarc_reject_invalid_from")
 			}
+		case "delivery_log":
+			if cfg.deliveryLog != nil {
+				return msgpipelineCfg{}, config.NodeErr(node, "duplicate 'delivery_log' directive")
+			}
+			var sink deliverylog.Sink
+			if len(node.Args) == 0 {
+				if err := modconfig.ModuleFromNode("delivery_log", []string{deliverylog.ModuleName}, node, globals, &sink); err != nil {
+					return msgpipelineCfg{}, err
+				}
+			} else {
+				if err := modconfig.ModuleFromNode(deliverylog.ModuleName, node.Args, node, globals, &sink); err != nil {
+					return msgpipelineCfg{}, err
+				}
+			}
+			cfg.deliveryLog = sink
 		case "deliver_to", "reroute", "destination_in", "destination", "default_destination", "reject":
 			othersRaw = append(othersRaw, node)
 		default:

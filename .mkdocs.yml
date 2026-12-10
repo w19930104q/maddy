@@ -23,6 +23,7 @@ nav:
   - Reference manual:
       - reference/modules.md
       - reference/global-config.md
+      - reference/delivery-log.md
       - reference/tls.md
       - reference/tls-acme.md
       - Endpoints configuration:

@@ -280,11 +280,13 @@ func (s *Session) startDelivery(ctx context.Context, from string, opts smtp.Mail
 	if !opts.UTF8 {
 		for _, ch := range from {
 			if ch > 128 {
-				return "", &exterrors.SMTPError{
+				rejectErr := &exterrors.SMTPError{
 					Code:         550,
 					EnhancedCode: exterrors.EnhancedCode{5, 6, 7},
 					Message:      "SMTPUTF8 is required for non-ASCII senders",
 				}
+				s.endp.pipeline.RecordEarlyFailure(msgMeta, from, rejectErr)
+				return "", rejectErr
 			}
 		}
 	}
@@ -294,11 +296,13 @@ func (s *Session) startDelivery(ctx context.Context, from string, opts smtp.Mail
 	if from != "" {
 		cleanFrom, err = address.CleanDomain(from)
 		if err != nil {
-			return "", &exterrors.SMTPError{
+			rejectErr := &exterrors.SMTPError{
 				Code:         553,
 				EnhancedCode: exterrors.EnhancedCode{5, 1, 7},
 				Message:      "Unable to normalize the sender address",
 			}
+			s.endp.pipeline.RecordEarlyFailure(msgMeta, from, rejectErr)
+			return "", rejectErr
 		}
 	}
 
@@ -308,6 +312,7 @@ func (s *Session) startDelivery(ctx context.Context, from string, opts smtp.Mail
 	if cleanFrom != "" {
 		_, domain, err = address.Split(cleanFrom)
 		if err != nil {
+			s.endp.pipeline.RecordEarlyFailure(msgMeta, cleanFrom, err)
 			return "", err
 		}
 	}
@@ -316,6 +321,7 @@ func (s *Session) startDelivery(ctx context.Context, from string, opts smtp.Mail
 		remoteIP = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}
 	}
 	if err := s.endp.limits.TakeMsg(context.Background(), remoteIP.IP, domain); err != nil {
+		s.endp.pipeline.RecordEarlyFailure(msgMeta, cleanFrom, err)
 		return "", err
 	}
 
@@ -446,22 +452,52 @@ func (s *Session) rcpt(ctx context.Context, to string, opts *smtp.RcptOptions) e
 	// INTERNATIONALIZATION: Do not permit non-ASCII addresses unless SMTPUTF8 is
 	// used.
 	if !address.IsASCII(to) && !s.opts.UTF8 {
-		return &exterrors.SMTPError{
+		rejectErr := &exterrors.SMTPError{
 			Code:         553,
 			EnhancedCode: exterrors.EnhancedCode{5, 6, 7},
 			Message:      "SMTPUTF8 is required for non-ASCII recipients",
 		}
+		s.observeRcptError(to, rejectErr)
+		return rejectErr
 	}
 	cleanTo, err := address.CleanDomain(to)
 	if err != nil {
-		return &exterrors.SMTPError{
+		rejectErr := &exterrors.SMTPError{
 			Code:         501,
 			EnhancedCode: exterrors.EnhancedCode{5, 1, 2},
 			Message:      "Unable to normalize the recipient address",
 		}
+		s.observeRcptError(to, rejectErr)
+		return rejectErr
 	}
 
 	return s.delivery.AddRcpt(ctx, cleanTo, *opts)
+}
+
+type deliveryTerminalReporter interface {
+	ReportDeliveryError(error)
+}
+
+type deliveryRcptObserver interface {
+	ObserveExternalRcpt(string, error)
+}
+
+func (s *Session) reportDeliveryError(err error) {
+	if s.delivery == nil || err == nil {
+		return
+	}
+	if reporter, ok := s.delivery.(deliveryTerminalReporter); ok {
+		reporter.ReportDeliveryError(err)
+	}
+}
+
+func (s *Session) observeRcptError(rcptTo string, err error) {
+	if s.delivery == nil || err == nil {
+		return
+	}
+	if observer, ok := s.delivery.(deliveryRcptObserver); ok {
+		observer.ObserveExternalRcpt(rcptTo, err)
+	}
 }
 
 func (s *Session) Logout() error {
@@ -529,6 +565,7 @@ func (s *Session) Data(r io.Reader) error {
 
 	header, buf, err := s.prepareBody(r)
 	if err != nil {
+		s.reportDeliveryError(err)
 		return wrapErr(err)
 	}
 	defer func() {
@@ -538,6 +575,7 @@ func (s *Session) Data(r io.Reader) error {
 	}()
 
 	if err := s.checkRoutingLoops(header); err != nil {
+		s.reportDeliveryError(err)
 		return wrapErr(err)
 	}
 
@@ -579,6 +617,7 @@ func (s *Session) LMTPData(r io.Reader, sc smtp.StatusCollector) error {
 
 	header, buf, err := s.prepareBody(r)
 	if err != nil {
+		s.reportDeliveryError(err)
 		return wrapErr(err)
 	}
 	defer func() {
@@ -588,6 +627,7 @@ func (s *Session) LMTPData(r io.Reader, sc smtp.StatusCollector) error {
 	}()
 
 	if err := s.checkRoutingLoops(header); err != nil {
+		s.reportDeliveryError(err)
 		return wrapErr(err)
 	}
 

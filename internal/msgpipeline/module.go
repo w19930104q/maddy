@@ -55,6 +55,9 @@ func (m *Module) Configure(inlineArgs []string, cfg *config.Map) error {
 	}
 	m.MsgPipeline = p
 	m.Log = m.log
+	if p.AuditScope == "" {
+		p.AuditScope = m.instName
+	}
 
 	return nil
 }

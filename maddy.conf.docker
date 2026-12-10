@@ -48,6 +48,13 @@ storage.imapsql local_mailboxes {
     dsn imapsql.db
 }
 
+# Privacy-safe delivery outcome index.
+delivery_log delivery_log {
+    path delivery-log.db
+    max_messages 200000
+    flush_interval 50ms
+}
+
 # ----------------------------------------------------------------------------
 # SMTP endpoints + message routing
 
@@ -82,6 +89,8 @@ msgpipeline local_routing {
 }
 
 smtp tcp://0.0.0.0:25 {
+    delivery_log &delivery_log
+
     limits {
         # Up to 20 msgs/sec across max. 10 SMTP connections.
         all rate 20 1s
@@ -110,6 +119,8 @@ smtp tcp://0.0.0.0:25 {
 }
 
 submission tls://0.0.0.0:465 tcp://0.0.0.0:587 {
+    delivery_log &delivery_log
+
     limits {
         # Up to 50 msgs/sec across any amount of SMTP connections.
         all rate 50 1s

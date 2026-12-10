@@ -62,6 +62,9 @@ type MsgPipeline struct {
 	FirstPipeline bool
 
 	Log *log.Logger
+
+	// AuditScope identifies the pipeline instance in delivery-log records.
+	AuditScope string
 }
 
 type rcptIn struct {
@@ -126,6 +129,7 @@ func (d *MsgPipeline) StartDelivery(ctx context.Context, msgMeta *module.MsgMeta
 		msgMeta:            msgMeta,
 		log:                target.DeliveryLogger(d.Log, msgMeta),
 	}
+	dd.audit = newDeliveryAudit(d.deliveryLog, msgMeta, mailFrom, d.AuditScope)
 	dd.checkRunner = newCheckRunner(msgMeta, dd.log, d.Resolver)
 	dd.checkRunner.doDMARC = d.doDMARC
 	dd.checkRunner.dmarcVerify.SetRejectInvalidFrom(d.rejectInvalidFrom)
@@ -135,6 +139,7 @@ func (d *MsgPipeline) StartDelivery(ctx context.Context, msgMeta *module.MsgMeta
 	}
 
 	if err := dd.start(ctx, msgMeta, mailFrom); err != nil {
+		dd.audit.FinishStart(err)
 		dd.close()
 		return nil, err
 	}
@@ -280,9 +285,17 @@ type msgpipelineDelivery struct {
 	msgMeta     *module.MsgMetadata
 	checkRunner *checkRunner
 	closed      bool
+	audit       *deliveryAudit
 }
 
-func (dd *msgpipelineDelivery) AddRcpt(ctx context.Context, to string, opts smtp.RcptOptions) error {
+func (dd *msgpipelineDelivery) AddRcpt(ctx context.Context, to string, opts smtp.RcptOptions) (err error) {
+	requestedTo := to
+	defer func() {
+		if dd.audit != nil {
+			dd.audit.ObserveRcpt(requestedTo, err)
+		}
+	}()
+
 	if err := dd.checkRunner.checkRcpt(ctx, dd.d.globalChecks, to); err != nil {
 		return err
 	}
@@ -382,7 +395,13 @@ func (dd *msgpipelineDelivery) AddRcpt(ctx context.Context, to string, opts smtp
 	return nil
 }
 
-func (dd *msgpipelineDelivery) Body(ctx context.Context, header textproto.Header, body buffer.Buffer) error {
+func (dd *msgpipelineDelivery) Body(ctx context.Context, header textproto.Header, body buffer.Buffer) (err error) {
+	defer func() {
+		if dd.audit != nil && err != nil {
+			dd.audit.FinishBody(err)
+		}
+	}()
+
 	if err := dd.checkRunner.checkBody(ctx, dd.d.globalChecks, header, body); err != nil {
 		return err
 	}
@@ -456,10 +475,14 @@ func (sc statusCollector) SetStatus(rcptTo string, err error) {
 }
 
 func (dd *msgpipelineDelivery) BodyNonAtomic(ctx context.Context, c module.StatusCollector, header textproto.Header, body buffer.Buffer) {
+	collector := c
+	if dd.audit != nil {
+		collector = auditStatusCollector{audit: dd.audit, wrapped: c}
+	}
 	setStatusAll := func(err error) {
 		for _, delivery := range dd.deliveries {
 			for _, rcpt := range delivery.recipients {
-				c.SetStatus(rcpt, err)
+				collector.SetStatus(rcpt, err)
 			}
 		}
 	}
@@ -495,25 +518,33 @@ func (dd *msgpipelineDelivery) BodyNonAtomic(ctx context.Context, c module.Statu
 		if ok {
 			partDelivery.BodyNonAtomic(ctx, statusCollector{
 				originalRcpts: dd.msgMeta.OriginalRcpts,
-				wrapped:       c,
+				wrapped:       collector,
 			}, header, body)
 			continue
 		}
 
 		if err := delivery.Body(ctx, header, body); err != nil {
 			for _, rcpt := range delivery.recipients {
-				c.SetStatus(rcpt, err)
+				collector.SetStatus(rcpt, err)
 			}
 		}
 	}
 }
 
 func (dd *msgpipelineDelivery) Commit(ctx context.Context) error {
+	err := dd.commit(ctx)
+	if dd.audit != nil {
+		dd.audit.FinishCommit(err)
+	}
+	return err
+}
+
+func (dd *msgpipelineDelivery) commit(ctx context.Context) error {
 	for tgt, delivery := range dd.deliveries {
 		if err := delivery.Commit(ctx); err != nil {
 			// A failed commit leaves this and remaining targets uncommitted.
 			// Previously committed targets must not be aborted.
-			if abortErr := dd.Abort(ctx); abortErr != nil {
+			if abortErr := dd.abort(ctx); abortErr != nil {
 				dd.log.Error("failed to abort delivery after commit failure", abortErr)
 			}
 			return err
@@ -551,6 +582,14 @@ func (dd *msgpipelineDelivery) close() {
 }
 
 func (dd *msgpipelineDelivery) Abort(ctx context.Context) error {
+	err := dd.abort(ctx)
+	if dd.audit != nil {
+		dd.audit.FinishAbort(err)
+	}
+	return err
+}
+
+func (dd *msgpipelineDelivery) abort(ctx context.Context) error {
 	dd.close()
 
 	var lastErr error
